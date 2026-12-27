@@ -6,7 +6,7 @@
 // bot is deliberately boring: many small favourite-side positions, a hard
 // cap on total exposure, a daily profit lock, and a daily drawdown stop.
 //
-// Universe (re-picked once a day): the most-traded open Polymarket YES
+// Universe (re-picked once a day): the most-traded open Polymarket favourite-side
 // contracts that predicted.gg lists, mid price 0.50..0.88, tight book,
 // ending at least 9 days out so nothing resolves mid-race. Favourites are
 // preferred: the longshot side of prediction markets is systematically
@@ -163,16 +163,20 @@ async function seedHistory(token) {
 // the surviving candidates are checked one by one.
 async function pickUniverse(state) {
   const candidates = [];
-  for (let offset = 0; offset < 500 && candidates.length < 80; offset += 100) {
+  for (let offset = 0; offset < 1000 && candidates.length < 300; offset += 100) {
     const markets = await fetchJson(
       `https://gamma-api.polymarket.com/markets?active=true&closed=false&order=volume24hr&ascending=false&limit=100&offset=${offset}`);
     for (const m of markets) {
       const tokens = asList(m.version === 'v2' ? m.positionIds : m.clobTokenIds);
-      if (!m.slug || tokens.length !== 2) continue;
+      const prices = asList(m.outcomePrices).map(Number);
+      if (!m.slug || tokens.length !== 2 || prices.length !== 2) continue;
       if (!(Date.parse(m.endDate) > Date.now() + MIN_DAYS_TO_END * DAY_MS)) continue;
+      // Trade the favourite side, whichever it is: a 0.19 YES is a 0.81 NO,
+      // and it is the 0.81 side that carries the favourite tilt.
+      const side = prices[0] >= 0.5 ? 0 : 1;
       candidates.push({
-        symbol: contractSymbol(m.slug, 'YES', tokens[0]),
-        token: tokens[0],
+        symbol: contractSymbol(m.slug, side === 0 ? 'YES' : 'NO', tokens[side]),
+        token: tokens[side],
         volume: Number(m.volume24hr) || 0,
         endsAt: Date.parse(m.endDate),
       });
@@ -293,7 +297,7 @@ async function step(state) {
     hist.push(book.mid);
     state.history[symbol] = hist.slice(-96);
     const seededMean = hist.length > 4 ? mean(hist.slice(0, -1)) : book.mid;
-    const falling = book.mid < seededMean - 0.03;
+    const falling = book.mid < seededMean - 0.05;
     const held = positions.has(symbol);
     let target = 0;
     if (scale > 0 && state.picks.includes(symbol) &&

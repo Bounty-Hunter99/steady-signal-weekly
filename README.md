@@ -17,7 +17,7 @@ a bad one.
 
 ## How it trades
 
-- **Universe.** Re-picked once a day: the most-traded open Polymarket YES
+- **Universe.** Re-picked once a day: the most-traded open Polymarket favourite-side
   contracts that predicted.gg lists, mid price 0.50–0.88, tight book,
   ending at least 9 days out so nothing resolves mid-race. Favourites are
   preferred — longshots are systematically overpriced, favourites
@@ -27,7 +27,7 @@ a bad one.
   Polymarket's public data API before the first tick, so the trend test
   is live in minute one. A name is held only while it is not falling
   versus its seeded mean; 0.93+ is sold to lock the gain, a breakdown
-  below 0.45 or a 3-point fall is exited.
+  below 0.45 or a 5-point fall is exited.
 - **Sizing.** 3% of equity per name, 10 names, 30% total exposure cap,
   moved in staged tranches (half the remaining delta per 2-minute cycle)
   so entries and exits are genuine multi-fill rebalances.
