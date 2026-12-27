@@ -156,24 +156,42 @@ async function seedHistory(token) {
   }
 }
 
-// Pick the day's universe: listed, tradable YES contracts, most-traded
-// first, inside the favourite band with a tight book and a distant end.
+// Pick the day's universe: most-traded YES contracts inside the favourite
+// band with a tight book and a distant end, each verified as listed and
+// tradable on predicted.gg. Gamma-first ordering avoids paging the whole
+// predicted.gg instrument list (thousands of contracts) every day; only
+// the surviving candidates are checked one by one.
 async function pickUniverse(state) {
-  const listed = new Set();
-  let cursor = '';
-  do {
-    const page = await api(state,
-      `/v1/instruments?asset_class=prediction&resolution_status=open&limit=500${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
-    for (const i of page.items ?? []) {
-      if (i.tradable && !i.close_only && i.symbol.endsWith('_YES.POLYMARKET')) listed.add(i.symbol);
+  const candidates = [];
+  for (let offset = 0; offset < 500 && candidates.length < 80; offset += 100) {
+    const markets = await fetchJson(
+      `https://gamma-api.polymarket.com/markets?active=true&closed=false&order=volume24hr&ascending=false&limit=100&offset=${offset}`);
+    for (const m of markets) {
+      const tokens = asList(m.version === 'v2' ? m.positionIds : m.clobTokenIds);
+      if (!m.slug || tokens.length !== 2) continue;
+      if (!(Date.parse(m.endDate) > Date.now() + MIN_DAYS_TO_END * DAY_MS)) continue;
+      candidates.push({
+        symbol: contractSymbol(m.slug, 'YES', tokens[0]),
+        token: tokens[0],
+        volume: Number(m.volume24hr) || 0,
+        endsAt: Date.parse(m.endDate),
+      });
     }
-    cursor = page.has_more ? page.next_cursor : '';
-  } while (cursor);
-  const contracts = [...(await findTokens(listed)).entries()]
-    .map(([symbol, c]) => ({ symbol, ...c }))
-    .filter((c) => c.endsAt > Date.now() + MIN_DAYS_TO_END * DAY_MS)
-    .sort((a, b) => b.volume - a.volume)
-    .slice(0, 60);
+    if (markets.length < 100) break;
+  }
+  const books0 = await fetchBooks(candidates.map((c) => c.token));
+  const inBand = candidates
+    .map((c) => ({ ...c, book: books0.get(c.token) }))
+    .filter((c) => c.book && c.book.mid >= MIN_MID && c.book.mid <= MAX_MID && c.book.spread <= MAX_SPREAD);
+  const contracts = [];
+  for (const c of inBand) {
+    if (contracts.length >= PICKS + 6) break;
+    try {
+      const inst = await api(state, `/v1/instruments/${encodeURIComponent(c.symbol)}`);
+      const item = inst.item ?? inst;
+      if (item.tradable && !item.close_only && item.asset_class === 'prediction') contracts.push(c);
+    } catch { /* not listed on predicted.gg; skip */ }
+  }
   const books = await fetchBooks(contracts.map((c) => c.token));
   const picks = contracts
     .map((c) => ({ ...c, book: books.get(c.token) }))
